@@ -4,6 +4,7 @@ getgenv().GrabOn = false
 getgenv().AutoGiftOpen = false
 getgenv().AutoBuyOn = false
 getgenv().AutoBuyAny = true
+getgenv().AntiRagdollOn = false
 
 -- Daftar Target Brainrots dengan Asset ID Gambar
 local BrainrotTargets = {
@@ -69,7 +70,7 @@ AutoBuyDrawer.Name = "AutoBuyDrawer"
 AutoBuyDrawer.Parent = ScreenGui
 AutoBuyDrawer.BackgroundColor3 = Color3.fromRGB(20, 24, 22)
 AutoBuyDrawer.Position = UDim2.new(0.5, math.floor(UI_WIDTH / 2) + 8, 0.5, -math.floor(UI_HEIGHT / 2))
-AutoBuyDrawer.Size = UDim2.new(0, 164, 0, 210)
+AutoBuyDrawer.Size = UDim2.new(0, 164, 0, 236)
 AutoBuyDrawer.Visible = false
 AutoBuyDrawer.Active = true
 AutoBuyDrawer.ZIndex = 20
@@ -136,11 +137,24 @@ ToggleBuyAnyBtn.TextSize = 8
 ToggleBuyAnyBtn.ZIndex = 22
 Instance.new("UICorner", ToggleBuyAnyBtn).CornerRadius = UDim.new(0, 6)
 
+local ToggleAntiRagdollBtn = Instance.new("TextButton")
+ToggleAntiRagdollBtn.Parent = AutoBuyDrawer
+ToggleAntiRagdollBtn.BackgroundColor3 = Color3.fromRGB(115, 20, 28)
+ToggleAntiRagdollBtn.Position = UDim2.new(0, 8, 0, 88)
+ToggleAntiRagdollBtn.Size = UDim2.new(1, -16, 0, 22)
+ToggleAntiRagdollBtn.Font = Enum.Font.GothamBold
+ToggleAntiRagdollBtn.Text = "ANTI RAGDOLL: OFF"
+ToggleAntiRagdollBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleAntiRagdollBtn.TextSize = 8
+ToggleAntiRagdollBtn.ZIndex = 22
+Instance.new("UICorner", ToggleAntiRagdollBtn).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", ToggleAntiRagdollBtn).Color = Color3.fromRGB(220, 175, 55)
+
 local AutoBuyInfo = Instance.new("TextLabel")
 AutoBuyInfo.Parent = AutoBuyDrawer
 AutoBuyInfo.BackgroundColor3 = Color3.fromRGB(15, 18, 16)
-AutoBuyInfo.Position = UDim2.new(0, 8, 0, 90)
-AutoBuyInfo.Size = UDim2.new(1, -16, 1, -98)
+AutoBuyInfo.Position = UDim2.new(0, 8, 0, 116)
+AutoBuyInfo.Size = UDim2.new(1, -16, 1, -124)
 AutoBuyInfo.Font = Enum.Font.Gotham
 AutoBuyInfo.Text = "Auto buy khusus Brainrot tanpa menyembunyikan prompt Ambil / Sell di base."
 AutoBuyInfo.TextColor3 = Color3.fromRGB(210, 220, 215)
@@ -302,6 +316,96 @@ ToggleBuyAnyBtn.MouseButton1Click:Connect(function()
 		ToggleBuyAnyBtn.Text = "MODE: SELECTED ONLY"
 		ToggleBuyAnyBtn.BackgroundColor3 = Color3.fromRGB(95, 75, 20)
 	end
+end)
+
+local function applyHumanoidRagdollGuard(humanoid)
+	if not humanoid then
+		return
+	end
+	pcall(function()
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not getgenv().AntiRagdollOn)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Physics, not getgenv().AntiRagdollOn)
+		humanoid.PlatformStand = false
+		if getgenv().AntiRagdollOn then
+			local st = humanoid:GetState()
+			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.Physics then
+				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+	end)
+end
+
+local function bindCharacterAntiRagdoll(char)
+	if not char then
+		return
+	end
+	local humanoid = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+	if humanoid then
+		applyHumanoidRagdollGuard(humanoid)
+		humanoid.StateChanged:Connect(function(_, newState)
+			if not getgenv().AntiRagdollOn then
+				return
+			end
+			if newState == Enum.HumanoidStateType.Ragdoll or newState == Enum.HumanoidStateType.Physics then
+				pcall(function()
+					humanoid.PlatformStand = false
+					humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+				end)
+			end
+		end)
+	end
+end
+
+if LocalPlayer.Character then
+	task.spawn(bindCharacterAntiRagdoll, LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(bindCharacterAntiRagdoll)
+
+ToggleAntiRagdollBtn.MouseButton1Click:Connect(function()
+	getgenv().AntiRagdollOn = not getgenv().AntiRagdollOn
+	if getgenv().AntiRagdollOn then
+		ToggleAntiRagdollBtn.Text = "ANTI RAGDOLL: ON"
+		ToggleAntiRagdollBtn.BackgroundColor3 = Color3.fromRGB(34, 135, 65)
+	else
+		ToggleAntiRagdollBtn.Text = "ANTI RAGDOLL: OFF"
+		ToggleAntiRagdollBtn.BackgroundColor3 = Color3.fromRGB(115, 20, 28)
+	end
+	if LocalPlayer.Character then
+		applyHumanoidRagdollGuard(LocalPlayer.Character:FindFirstChildOfClass("Humanoid"))
+	end
+end)
+
+-- Redam dorongan kecepatan ledakan ekstrem tanpa memindai workspace tiap frame
+local MAX_SAFE_SPEED = 75
+local MAX_SAFE_ANG_SPEED = 25
+RunService.Heartbeat:Connect(function()
+	if not getgenv().AntiRagdollOn then
+		return
+	end
+	pcall(function()
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			if humanoid.PlatformStand then
+				humanoid.PlatformStand = false
+			end
+			local st = humanoid:GetState()
+			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.Physics then
+				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+		if hrp then
+			local v = hrp.AssemblyLinearVelocity
+			if v.Magnitude > MAX_SAFE_SPEED then
+				hrp.AssemblyLinearVelocity = v.Unit * MAX_SAFE_SPEED
+			end
+			local av = hrp.AssemblyAngularVelocity
+			if av.Magnitude > MAX_SAFE_ANG_SPEED then
+				hrp.AssemblyAngularVelocity = av.Unit * MAX_SAFE_ANG_SPEED
+			end
+		end
+	end)
 end)
 
 -- Barisan Titik Warna-Warni
@@ -774,7 +878,7 @@ task.spawn(function()
 				end)
 			end)
 		end
-		task.wait(0.18)
+		task.wait(0.28)
 	end
 end)
 
@@ -880,7 +984,7 @@ local function walkViaStairsToZone(targetZonePos)
 			if path.Status == Enum.PathStatus.Success then
 				local waypoints = path:GetWaypoints()
 				for _, wp in ipairs(waypoints) do
-					if not getgenv().GrabOn then
+					if not getgenv().GrabOn or getgenv().UnwrapOn or getgenv().AutoGiftOpen then
 						break
 					end
 					if wp.Action == Enum.PathWaypointAction.Jump then
@@ -1104,13 +1208,22 @@ local promptCooldowns = setmetatable({}, { __mode = "k" })
 local busyPrompts = setmetatable({}, { __mode = "k" })
 local UNWRAP_DELAY = 0.08
 local STEAL_DELAY = 0.55
+local SCAN_INTERVAL = 0.14
+local lastGiftScan = 0
+local lastStealScan = 0
 
--- Loop khusus Unwrap / Auto Gift Open (tidak tercampur pengejaran target steal)
+-- Loop khusus Unwrap / Auto Gift Open (ringan dengan interval scan)
 RunService.Heartbeat:Connect(function()
 	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
 	if not giftActive then
 		return
 	end
+
+	local now = os.clock()
+	if (now - lastGiftScan) < SCAN_INTERVAL then
+		return
+	end
+	lastGiftScan = now
 
 	pcall(function()
 		local char = LocalPlayer.Character
@@ -1121,7 +1234,6 @@ RunService.Heartbeat:Connect(function()
 
 		local shortestDist = math.huge
 		local bestGiftPrompt = nil
-		local now = os.clock()
 
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if obj:IsA("ProximityPrompt") then
@@ -1164,11 +1276,18 @@ RunService.Heartbeat:Connect(function()
 	end)
 end)
 
--- Loop khusus Grab Target (hanya target yang OK)
+-- Loop khusus Grab Target (diblokir otomatis saat Unwrap / Auto Gift Open aktif)
 RunService.Heartbeat:Connect(function()
-	if not getgenv().GrabOn then
+	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
+	if giftActive or not getgenv().GrabOn then
 		return
 	end
+
+	local now = os.clock()
+	if (now - lastStealScan) < SCAN_INTERVAL then
+		return
+	end
+	lastStealScan = now
 
 	pcall(function()
 		local char = LocalPlayer.Character
@@ -1188,7 +1307,6 @@ RunService.Heartbeat:Connect(function()
 
 		local shortestDist = math.huge
 		local bestStealPrompt = nil
-		local now = os.clock()
 
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if obj:IsA("ProximityPrompt") then
@@ -1333,11 +1451,18 @@ end
 local buyCooldowns = setmetatable({}, { __mode = "k" })
 local busyBuyPrompts = setmetatable({}, { __mode = "k" })
 local INSTANT_BUY_COOLDOWN = 0.08
+local lastBuyScan = 0
 
 RunService.Heartbeat:Connect(function()
 	if not getgenv().AutoBuyOn then
 		return
 	end
+
+	local now = os.clock()
+	if (now - lastBuyScan) < SCAN_INTERVAL then
+		return
+	end
+	lastBuyScan = now
 
 	pcall(function()
 		local char = LocalPlayer.Character
@@ -1346,7 +1471,6 @@ RunService.Heartbeat:Connect(function()
 			return
 		end
 
-		local now = os.clock()
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if isValidBrainrotBuyPrompt(obj) and not busyBuyPrompts[obj] then
 				local lastBuy = buyCooldowns[obj] or 0
