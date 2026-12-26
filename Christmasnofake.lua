@@ -325,14 +325,39 @@ local function applyHumanoidRagdollGuard(humanoid)
 	pcall(function()
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not getgenv().AntiRagdollOn)
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.Physics, not getgenv().AntiRagdollOn)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not getgenv().AntiRagdollOn)
 		humanoid.PlatformStand = false
 		if getgenv().AntiRagdollOn then
 			local st = humanoid:GetState()
-			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.Physics then
+			if st == Enum.HumanoidStateType.Ragdoll
+				or st == Enum.HumanoidStateType.Physics
+				or st == Enum.HumanoidStateType.FallingDown then
 				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 			end
 		end
 	end)
+end
+
+local function clearKnockbackForces(char)
+	if not char then
+		return
+	end
+	for _, obj in ipairs(char:GetDescendants()) do
+		if obj:IsA("BodyVelocity")
+			or obj:IsA("BodyThrust")
+			or obj:IsA("BodyAngularVelocity")
+			or obj:IsA("LinearVelocity")
+			or obj:IsA("AngularVelocity")
+			or obj:IsA("VectorForce") then
+			pcall(function()
+				if obj:IsA("LinearVelocity") or obj:IsA("AngularVelocity") or obj:IsA("VectorForce") then
+					obj.Enabled = false
+				else
+					obj:Destroy()
+				end
+			end)
+		end
+	end
 end
 
 local function bindCharacterAntiRagdoll(char)
@@ -346,7 +371,9 @@ local function bindCharacterAntiRagdoll(char)
 			if not getgenv().AntiRagdollOn then
 				return
 			end
-			if newState == Enum.HumanoidStateType.Ragdoll or newState == Enum.HumanoidStateType.Physics then
+			if newState == Enum.HumanoidStateType.Ragdoll
+				or newState == Enum.HumanoidStateType.Physics
+				or newState == Enum.HumanoidStateType.FallingDown then
 				pcall(function()
 					humanoid.PlatformStand = false
 					humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
@@ -372,12 +399,15 @@ ToggleAntiRagdollBtn.MouseButton1Click:Connect(function()
 	end
 	if LocalPlayer.Character then
 		applyHumanoidRagdollGuard(LocalPlayer.Character:FindFirstChildOfClass("Humanoid"))
+		if getgenv().AntiRagdollOn then
+			clearKnockbackForces(LocalPlayer.Character)
+		end
 	end
 end)
 
--- Redam dorongan kecepatan ledakan ekstrem tanpa memindai workspace tiap frame
-local MAX_SAFE_SPEED = 75
-local MAX_SAFE_ANG_SPEED = 25
+-- Redam dorongan ledakan & pukulan player lain tanpa memindai workspace tiap frame
+local MAX_SAFE_SPEED = 24
+local MAX_SAFE_ANG_SPEED = 10
 RunService.Heartbeat:Connect(function()
 	if not getgenv().AntiRagdollOn then
 		return
@@ -391,18 +421,24 @@ RunService.Heartbeat:Connect(function()
 				humanoid.PlatformStand = false
 			end
 			local st = humanoid:GetState()
-			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.Physics then
+			if st == Enum.HumanoidStateType.Ragdoll
+				or st == Enum.HumanoidStateType.Physics
+				or st == Enum.HumanoidStateType.FallingDown then
 				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 			end
 		end
 		if hrp then
 			local v = hrp.AssemblyLinearVelocity
 			if v.Magnitude > MAX_SAFE_SPEED then
-				hrp.AssemblyLinearVelocity = v.Unit * MAX_SAFE_SPEED
+				hrp.AssemblyLinearVelocity = Vector3.new(
+					math.clamp(v.X, -MAX_SAFE_SPEED, MAX_SAFE_SPEED),
+					math.clamp(v.Y, -MAX_SAFE_SPEED, MAX_SAFE_SPEED),
+					math.clamp(v.Z, -MAX_SAFE_SPEED, MAX_SAFE_SPEED)
+				)
 			end
 			local av = hrp.AssemblyAngularVelocity
 			if av.Magnitude > MAX_SAFE_ANG_SPEED then
-				hrp.AssemblyAngularVelocity = av.Unit * MAX_SAFE_ANG_SPEED
+				hrp.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 	end)
