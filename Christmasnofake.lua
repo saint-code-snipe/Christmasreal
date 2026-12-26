@@ -318,24 +318,46 @@ ToggleBuyAnyBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
-local function applyHumanoidRagdollGuard(humanoid)
-	if not humanoid then
-		return
+local function getUprightCFrame(cf)
+	local look = cf.LookVector
+	local flatLook = Vector3.new(look.X, 0, look.Z)
+	if flatLook.Magnitude < 1e-4 then
+		flatLook = Vector3.new(0, 0, -1)
+	else
+		flatLook = flatLook.Unit
 	end
-	pcall(function()
-		humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not getgenv().AntiRagdollOn)
-		humanoid:SetStateEnabled(Enum.HumanoidStateType.Physics, not getgenv().AntiRagdollOn)
-		humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not getgenv().AntiRagdollOn)
-		humanoid.PlatformStand = false
-		if getgenv().AntiRagdollOn then
-			local st = humanoid:GetState()
-			if st == Enum.HumanoidStateType.Ragdoll
-				or st == Enum.HumanoidStateType.Physics
-				or st == Enum.HumanoidStateType.FallingDown then
-				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+	return CFrame.lookAt(cf.Position, cf.Position + flatLook, Vector3.new(0, 1, 0))
+end
+
+local function applyHumanoidRagdollGuard(humanoid, hrp)
+	if humanoid then
+		pcall(function()
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, not getgenv().AntiRagdollOn)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Physics, not getgenv().AntiRagdollOn)
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, not getgenv().AntiRagdollOn)
+			humanoid.PlatformStand = false
+			if getgenv().AntiRagdollOn then
+				local st = humanoid:GetState()
+				if st == Enum.HumanoidStateType.Ragdoll
+					or st == Enum.HumanoidStateType.Physics
+					or st == Enum.HumanoidStateType.FallingDown then
+					humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+				end
 			end
-		end
-	end)
+		end)
+	end
+	if hrp then
+		pcall(function()
+			if getgenv().AntiRagdollOn then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				hrp.CFrame = getUprightCFrame(hrp.CFrame)
+				hrp.Anchored = true
+			else
+				hrp.Anchored = false
+			end
+		end)
+	end
 end
 
 local function clearKnockbackForces(char)
@@ -364,9 +386,12 @@ local function bindCharacterAntiRagdoll(char)
 	if not char then
 		return
 	end
+	local hrp = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 5)
 	local humanoid = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+	if humanoid or hrp then
+		applyHumanoidRagdollGuard(humanoid, hrp)
+	end
 	if humanoid then
-		applyHumanoidRagdollGuard(humanoid)
 		humanoid.StateChanged:Connect(function(_, newState)
 			if not getgenv().AntiRagdollOn then
 				return
@@ -377,6 +402,12 @@ local function bindCharacterAntiRagdoll(char)
 				pcall(function()
 					humanoid.PlatformStand = false
 					humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+					if hrp then
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						hrp.CFrame = getUprightCFrame(hrp.CFrame)
+						hrp.Anchored = true
+					end
 				end)
 			end
 		end)
@@ -397,17 +428,18 @@ ToggleAntiRagdollBtn.MouseButton1Click:Connect(function()
 		ToggleAntiRagdollBtn.Text = "ANTI RAGDOLL: OFF"
 		ToggleAntiRagdollBtn.BackgroundColor3 = Color3.fromRGB(115, 20, 28)
 	end
-	if LocalPlayer.Character then
-		applyHumanoidRagdollGuard(LocalPlayer.Character:FindFirstChildOfClass("Humanoid"))
+	local char = LocalPlayer.Character
+	if char then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		applyHumanoidRagdollGuard(humanoid, hrp)
 		if getgenv().AntiRagdollOn then
-			clearKnockbackForces(LocalPlayer.Character)
+			clearKnockbackForces(char)
 		end
 	end
 end)
 
--- Redam dorongan ledakan & pukulan player lain tanpa memindai workspace tiap frame
-local MAX_SAFE_SPEED = 24
-local MAX_SAFE_ANG_SPEED = 10
+-- Menjaga karakter tetap tegak & tidak terdorong/terpental saat Anti Ragdoll aktif (tanpa scan workspace)
 RunService.Heartbeat:Connect(function()
 	if not getgenv().AntiRagdollOn then
 		return
@@ -428,17 +460,11 @@ RunService.Heartbeat:Connect(function()
 			end
 		end
 		if hrp then
-			local v = hrp.AssemblyLinearVelocity
-			if v.Magnitude > MAX_SAFE_SPEED then
-				hrp.AssemblyLinearVelocity = Vector3.new(
-					math.clamp(v.X, -MAX_SAFE_SPEED, MAX_SAFE_SPEED),
-					math.clamp(v.Y, -MAX_SAFE_SPEED, MAX_SAFE_SPEED),
-					math.clamp(v.Z, -MAX_SAFE_SPEED, MAX_SAFE_SPEED)
-				)
-			end
-			local av = hrp.AssemblyAngularVelocity
-			if av.Magnitude > MAX_SAFE_ANG_SPEED then
-				hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = getUprightCFrame(hrp.CFrame)
+			if not hrp.Anchored then
+				hrp.Anchored = true
 			end
 		end
 	end)
