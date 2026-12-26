@@ -439,7 +439,7 @@ ToggleAntiRagdollBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Menjaga karakter tetap tegak & tidak terdorong/terpental saat Anti Ragdoll aktif (tanpa scan workspace)
+-- Menjaga karakter tetap tegak & tidak terdorong/terpental saat Anti Ragdoll aktif
 RunService.Heartbeat:Connect(function()
 	if not getgenv().AntiRagdollOn then
 		return
@@ -940,21 +940,31 @@ task.spawn(function()
 				end)
 			end)
 		end
-		task.wait(0.28)
+		task.wait(0.32)
 	end
 end)
 
 -- =========================================================================
--- FUNGSI PENCARI ZONA PENGUMPULAN (COLLECTION ZONE) DI PANGKALAN PLAYER
+-- CACHE ZONA PENGUMPULAN (COLLECTION ZONE) AGAR TIDAK SCAN WORKSPACE TIAP KALI
 -- =========================================================================
+local cachedZonePos = nil
+local lastZoneLookup = 0
+local ZONE_CACHE_TTL = 5
+
 local function findMyCollectionZone()
+	local now = os.clock()
+	if cachedZonePos and (now - lastZoneLookup) < ZONE_CACHE_TTL then
+		return cachedZonePos
+	end
+	lastZoneLookup = now
+
 	local myName = string.lower(LocalPlayer.Name or "")
 	local myDisplayName = string.lower(LocalPlayer.DisplayName or "")
 	local myPlot = nil
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("TextLabel") or obj:IsA("BillboardGui") then
-			local txt = obj:IsA("TextLabel") and string.lower(obj.Text or "") or ""
+		if obj:IsA("TextLabel") then
+			local txt = string.lower(obj.Text or "")
 			if string.find(txt, "pangkalan kamu", 1, true)
 				or string.find(txt, "your base", 1, true)
 				or (myName ~= "" and string.find(txt, myName, 1, true))
@@ -987,23 +997,33 @@ local function findMyCollectionZone()
 	for _, part in ipairs(searchScope:GetDescendants()) do
 		if part:IsA("BasePart") then
 			local pName = string.lower(part.Name)
-			local hasZoneText = false
-			for _, child in ipairs(part:GetDescendants()) do
-				if child:IsA("TextLabel") then
-					local t = string.lower(child.Text or "")
-					if string.find(t, "pengumpulan", 1, true) or string.find(t, "collect", 1, true) then
-						hasZoneText = true
-						break
+			local isZoneCandidate = string.find(pName, "collect", 1, true)
+				or string.find(pName, "delivery", 1, true)
+				or string.find(pName, "zone", 1, true)
+
+			if not isZoneCandidate then
+				for _, child in ipairs(part:GetChildren()) do
+					if child:IsA("TextLabel") or child:IsA("BillboardGui") then
+						for _, lbl in ipairs(child:GetChildren()) do
+							if lbl:IsA("TextLabel") then
+								local t = string.lower(lbl.Text or "")
+								if string.find(t, "pengumpulan", 1, true) or string.find(t, "collect", 1, true) then
+									isZoneCandidate = true
+									break
+								end
+							end
+						end
+						if isZoneCandidate then
+							break
+						end
 					end
 				end
 			end
 
-			if string.find(pName, "collect", 1, true)
-				or string.find(pName, "delivery", 1, true)
-				or string.find(pName, "zone", 1, true)
-				or hasZoneText then
+			if isZoneCandidate then
 				if myPlot then
-					return part.Position
+					cachedZonePos = part.Position
+					return cachedZonePos
 				elseif hrp then
 					local d = (hrp.Position - part.Position).Magnitude
 					if d < shortestBaseDist then
@@ -1015,7 +1035,8 @@ local function findMyCollectionZone()
 		end
 	end
 
-	return bestZone
+	cachedZonePos = bestZone
+	return cachedZonePos
 end
 
 -- Fungsi Pathfinding untuk Naik Tangga Kayu Menuju Zona Pengumpulan
@@ -1089,39 +1110,36 @@ local function isCarryingBrainrot(char)
 end
 
 -- =========================================================================
--- LOOP UTAMA: UNWRAP / AUTO GIFT OPEN & GRAB TARGET (HANYA YANG OK)
+-- INDEX PROXIMITY PROMPT AGAR TIDAK MEN-SCAN SELURUH WORKSPACE BERULANG
 -- =========================================================================
-local function getCombinedPromptText(prompt)
-	if not prompt or not prompt.Parent then
-		return ""
-	end
-	local parts = {}
-	pcall(function()
-		table.insert(parts, string.lower(prompt.ActionText or ""))
-		table.insert(parts, string.lower(prompt.ObjectText or ""))
-		table.insert(parts, string.lower(prompt.Name or ""))
+local trackedPrompts = {}
+local promptMetaCache = setmetatable({}, { __mode = "k" })
 
-		local parent = prompt.Parent
-		if parent then
-			table.insert(parts, string.lower(parent.Name or ""))
-			for _, desc in ipairs(parent:GetDescendants()) do
-				if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-					table.insert(parts, string.lower(desc.Text or ""))
-				end
-			end
-			if parent.Parent then
-				for _, desc in ipairs(parent.Parent:GetDescendants()) do
-					if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-						table.insert(parts, string.lower(desc.Text or ""))
+local function buildPromptTextFast(prompt)
+	local parts = {}
+	table.insert(parts, string.lower(prompt.ActionText or ""))
+	table.insert(parts, string.lower(prompt.ObjectText or ""))
+	table.insert(parts, string.lower(prompt.Name or ""))
+
+	local parent = prompt.Parent
+	if parent then
+		table.insert(parts, string.lower(parent.Name or ""))
+		for _, child in ipairs(parent:GetChildren()) do
+			if child:IsA("TextLabel") or child:IsA("TextButton") then
+				table.insert(parts, string.lower(child.Text or ""))
+			elseif child:IsA("BillboardGui") then
+				for _, sub in ipairs(child:GetChildren()) do
+					if sub:IsA("TextLabel") or sub:IsA("TextButton") then
+						table.insert(parts, string.lower(sub.Text or ""))
 					end
 				end
 			end
 		end
-	end)
+	end
+
 	return table.concat(parts, " | ")
 end
 
--- Memastikan hanya target yang Selected == true (OK) yang boleh di-steal, dan yang OFF tidak pernah dipicu
 local function isTargetOkOnly(objText)
 	local lowerObj = string.lower(objText or "")
 	local matchedSelected = false
@@ -1137,295 +1155,6 @@ local function isTargetOkOnly(objText)
 	return matchedSelected
 end
 
--- Mendeteksi prompt buka bungkus / hadiah secara lebih fleksibel
-local function isGiftOpenPrompt(prompt)
-	if not prompt or not prompt.Parent then
-		return false
-	end
-	local action = ""
-	local objectName = ""
-	pcall(function()
-		action = string.lower(prompt.ActionText or "")
-		objectName = string.lower(prompt.ObjectText or "")
-	end)
-	local combined = getCombinedPromptText(prompt)
-
-	local hasGiftWord = string.find(objectName, "hadiah", 1, true)
-		or string.find(objectName, "santa", 1, true)
-		or string.find(objectName, "bungkus", 1, true)
-		or string.find(objectName, "present", 1, true)
-		or string.find(objectName, "gift", 1, true)
-		or string.find(objectName, "box", 1, true)
-		or string.find(combined, "santa's present", 1, true)
-		or string.find(combined, "hadiah santa", 1, true)
-		or string.find(combined, "present", 1, true)
-		or string.find(combined, "gift", 1, true)
-		or string.find(combined, "hadiah", 1, true)
-		or string.find(combined, "bungkus", 1, true)
-
-	local hasOpenWord = string.find(action, "unwrap", 1, true)
-		or string.find(action, "buka", 1, true)
-		or string.find(action, "open", 1, true)
-		or string.find(combined, "unwrap", 1, true)
-		or string.find(combined, "buka bungkus", 1, true)
-		or string.find(combined, "buka", 1, true)
-		or string.find(combined, "open", 1, true)
-
-	return hasGiftWord or hasOpenWord
-end
-
-local function getPromptWorldPos(prompt)
-	if not prompt or not prompt.Parent then
-		return nil
-	end
-	local pos = nil
-	pcall(function()
-		if prompt.Parent:IsA("BasePart") then
-			pos = prompt.Parent.Position
-		elseif prompt.Parent:IsA("Attachment") then
-			pos = prompt.Parent.WorldPosition
-		elseif prompt.Parent:IsA("Model") then
-			if prompt.Parent.PrimaryPart then
-				pos = prompt.Parent.PrimaryPart.Position
-			else
-				local part = prompt.Parent:FindFirstChildWhichIsA("BasePart", true)
-				if part then
-					pos = part.Position
-				end
-			end
-		else
-			local part = prompt.Parent:FindFirstChildWhichIsA("BasePart", true)
-			if part then
-				pos = part.Position
-			end
-		end
-	end)
-	return pos
-end
-
-local function triggerPromptSafely(prompt, delaySec)
-	if not prompt or not prompt.Parent then
-		return
-	end
-	local isEnabled = false
-	local maxActDist = 12
-	local holdDur = 0
-	pcall(function()
-		isEnabled = (prompt.Enabled == true)
-		maxActDist = (prompt.MaxActivationDistance or 12) + 8
-		holdDur = prompt.HoldDuration or 0
-	end)
-	if not isEnabled then
-		return
-	end
-
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local pos = getPromptWorldPos(prompt)
-	if not hrp or not pos then
-		return
-	end
-	if (hrp.Position - pos).Magnitude > maxActDist then
-		return
-	end
-
-	pcall(function()
-		prompt.RequiresLineOfSight = false
-	end)
-
-	local fired = false
-	if typeof(fireproximityprompt) == "function" then
-		pcall(function()
-			fireproximityprompt(prompt)
-			fired = true
-		end)
-	end
-
-	pcall(function()
-		prompt:InputHoldBegin()
-	end)
-	task.wait(math.max(0.05, holdDur))
-	pcall(function()
-		if prompt and prompt.Parent then
-			prompt:InputHoldEnd()
-		end
-	end)
-
-	if not fired then
-		pcall(function()
-			local vim = game:GetService("VirtualInputManager")
-			local key = prompt.KeyboardKeyCode or Enum.KeyCode.E
-			vim:SendKeyEvent(true, key, false, game)
-			task.wait(0.03)
-			vim:SendKeyEvent(false, key, false, game)
-		end)
-	end
-
-	if delaySec and delaySec > 0 then
-		task.wait(delaySec)
-	end
-end
-
-local promptCooldowns = setmetatable({}, { __mode = "k" })
-local busyPrompts = setmetatable({}, { __mode = "k" })
-local UNWRAP_DELAY = 0.08
-local STEAL_DELAY = 0.55
-local SCAN_INTERVAL = 0.14
-local lastGiftScan = 0
-local lastStealScan = 0
-
--- Loop khusus Unwrap / Auto Gift Open (ringan dengan interval scan)
-RunService.Heartbeat:Connect(function()
-	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
-	if not giftActive then
-		return
-	end
-
-	local now = os.clock()
-	if (now - lastGiftScan) < SCAN_INTERVAL then
-		return
-	end
-	lastGiftScan = now
-
-	pcall(function()
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if not hrp then
-			return
-		end
-
-		local shortestDist = math.huge
-		local bestGiftPrompt = nil
-
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("ProximityPrompt") then
-				local okEnabled = false
-				pcall(function()
-					okEnabled = (obj.Enabled == true)
-				end)
-				if okEnabled and isGiftOpenPrompt(obj) then
-					local targetPos = getPromptWorldPos(obj)
-					if targetPos then
-						local dist = (hrp.Position - targetPos).Magnitude
-						if dist < shortestDist then
-							shortestDist = dist
-							bestGiftPrompt = obj
-						end
-					end
-				end
-			end
-		end
-
-		if bestGiftPrompt and not busyPrompts[bestGiftPrompt] then
-			local lastFired = promptCooldowns[bestGiftPrompt] or 0
-			local maxDist = 24
-			pcall(function()
-				maxDist = (bestGiftPrompt.MaxActivationDistance or 12) + 12
-			end)
-
-			if shortestDist <= maxDist and (now - lastFired) >= UNWRAP_DELAY then
-				promptCooldowns[bestGiftPrompt] = now
-				busyPrompts[bestGiftPrompt] = true
-
-				task.spawn(function()
-					pcall(function()
-						triggerPromptSafely(bestGiftPrompt, UNWRAP_DELAY)
-					end)
-					busyPrompts[bestGiftPrompt] = nil
-				end)
-			end
-		end
-	end)
-end)
-
--- Loop khusus Grab Target (diblokir otomatis saat Unwrap / Auto Gift Open aktif)
-RunService.Heartbeat:Connect(function()
-	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
-	if giftActive or not getgenv().GrabOn then
-		return
-	end
-
-	local now = os.clock()
-	if (now - lastStealScan) < SCAN_INTERVAL then
-		return
-	end
-	lastStealScan = now
-
-	pcall(function()
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-		if not hrp or not humanoid then
-			return
-		end
-
-		if isCarryingBrainrot(char) then
-			local zonePos = findMyCollectionZone()
-			if zonePos and not isDelivering then
-				walkViaStairsToZone(zonePos)
-			end
-			return
-		end
-
-		local shortestDist = math.huge
-		local bestStealPrompt = nil
-
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("ProximityPrompt") then
-				local okEnabled = false
-				pcall(function()
-					okEnabled = (obj.Enabled == true)
-				end)
-				if okEnabled then
-					local action = ""
-					local objectName = ""
-					pcall(function()
-						action = string.lower(obj.ActionText or "")
-						objectName = string.lower(obj.ObjectText or "")
-					end)
-					local combined = getCombinedPromptText(obj)
-					local validGrab = (action == "steal" or string.find(combined, "steal", 1, true))
-						and isTargetOkOnly(combined ~= "" and combined or objectName)
-
-					if validGrab then
-						local targetPos = getPromptWorldPos(obj)
-						if targetPos then
-							local dist = (hrp.Position - targetPos).Magnitude
-							if dist < shortestDist then
-								shortestDist = dist
-								bestStealPrompt = obj
-							end
-						end
-					end
-				end
-			end
-		end
-
-		if bestStealPrompt and not busyPrompts[bestStealPrompt] then
-			local lastFired = promptCooldowns[bestStealPrompt] or 0
-			local maxDist = 20
-			pcall(function()
-				maxDist = (bestStealPrompt.MaxActivationDistance or 12) + 8
-			end)
-
-			if shortestDist <= maxDist and (now - lastFired) >= STEAL_DELAY then
-				promptCooldowns[bestStealPrompt] = now
-				busyPrompts[bestStealPrompt] = true
-
-				task.spawn(function()
-					pcall(function()
-						triggerPromptSafely(bestStealPrompt, STEAL_DELAY)
-					end)
-					busyPrompts[bestStealPrompt] = nil
-				end)
-			end
-		end
-	end)
-end)
-
--- =========================================================================
--- AUTO BUY INSTAN BRAINROT (PROMPT AMBIL / SELL TETAP TAMPIL & TIDAK DIPICU AUTO BUY)
--- =========================================================================
 local NON_BRAINROT_PROMPT_KEYWORDS = {
 	"toko",
 	"shop",
@@ -1457,98 +1186,242 @@ local NON_BRAINROT_PROMPT_KEYWORDS = {
 	"keberuntungan"
 }
 
-local function isNonBrainrotPrompt(prompt)
-	local txt = getCombinedPromptText(prompt)
-	for _, kw in ipairs(NON_BRAINROT_PROMPT_KEYWORDS) do
-		if string.find(txt, kw, 1, true) then
-			return true
+local function classifyPrompt(prompt)
+	local now = os.clock()
+	local cached = promptMetaCache[prompt]
+	if cached and (now - cached.t) < 1.2 then
+		return cached
+	end
+
+	local action = string.lower(prompt.ActionText or "")
+	local objectName = string.lower(prompt.ObjectText or "")
+	local combined = buildPromptTextFast(prompt)
+
+	local isGift = string.find(objectName, "hadiah", 1, true)
+		or string.find(objectName, "santa", 1, true)
+		or string.find(objectName, "bungkus", 1, true)
+		or string.find(objectName, "present", 1, true)
+		or string.find(objectName, "gift", 1, true)
+		or string.find(objectName, "box", 1, true)
+		or string.find(action, "unwrap", 1, true)
+		or string.find(action, "buka", 1, true)
+		or string.find(action, "open", 1, true)
+		or string.find(combined, "santa's present", 1, true)
+		or string.find(combined, "hadiah santa", 1, true)
+		or string.find(combined, "buka bungkus", 1, true)
+		or string.find(combined, "unwrap", 1, true)
+
+	local isSteal = (action == "steal" or string.find(combined, "steal", 1, true))
+
+	local hasNonBuyKw = false
+	if not isGift and not isSteal then
+		for _, kw in ipairs(NON_BRAINROT_PROMPT_KEYWORDS) do
+			if string.find(combined, kw, 1, true) then
+				hasNonBuyKw = true
+				break
+			end
 		end
 	end
-	return false
+
+	local entry = {
+		t = now,
+		action = action,
+		objectName = objectName,
+		combined = combined,
+		isGift = isGift and true or false,
+		isSteal = isSteal and true or false,
+		isBuyCandidate = (not isGift and not isSteal and not hasNonBuyKw)
+	}
+	promptMetaCache[prompt] = entry
+	return entry
 end
 
-local function isValidBrainrotBuyPrompt(obj)
-	if not obj or not obj:IsA("ProximityPrompt") or not obj.Enabled then
-		return false
-	end
-	if isNonBrainrotPrompt(obj) then
-		return false
-	end
-
-	local objectName = string.lower(obj.ObjectText or "")
-	local fullText = getCombinedPromptText(obj)
-
-	if getgenv().AutoBuyAny then
-		return true
-	end
-
-	return isTargetOkOnly(objectName)
-		or isTargetOkOnly(fullText)
-		or string.find(fullText, "brainrot", 1, true)
-end
-
-local function fireBuyPromptInstant(prompt)
-	if not prompt or not prompt.Parent or not prompt.Enabled then
-		return
-	end
-	pcall(function()
-		prompt.RequiresLineOfSight = false
-	end)
-
-	if typeof(fireproximityprompt) == "function" then
-		pcall(function()
-			fireproximityprompt(prompt)
+local function registerPrompt(obj)
+	if obj:IsA("ProximityPrompt") and not trackedPrompts[obj] then
+		trackedPrompts[obj] = true
+		obj.Destroying:Connect(function()
+			trackedPrompts[obj] = nil
+			promptMetaCache[obj] = nil
 		end)
 	end
+end
 
-	pcall(function()
-		prompt:InputHoldBegin()
-	end)
-	task.wait(0.05)
-	pcall(function()
-		prompt:InputHoldEnd()
+for _, obj in ipairs(workspace:GetDescendants()) do
+	registerPrompt(obj)
+end
+
+workspace.DescendantAdded:Connect(function(obj)
+	if obj:IsA("ProximityPrompt") then
+		registerPrompt(obj)
+	end
+end)
+
+workspace.DescendantRemoving:Connect(function(obj)
+	if obj:IsA("ProximityPrompt") then
+		trackedPrompts[obj] = nil
+		promptMetaCache[obj] = nil
+	end
+end)
+
+local function getPromptWorldPos(prompt)
+	if not prompt or not prompt.Parent then
+		return nil
+	end
+	local parent = prompt.Parent
+	if parent:IsA("BasePart") then
+		return parent.Position
+	elseif parent:IsA("Attachment") then
+		return parent.WorldPosition
+	elseif parent:IsA("Model") then
+		if parent.PrimaryPart then
+			return parent.PrimaryPart.Position
+		end
+		local part = parent:FindFirstChildWhichIsA("BasePart", true)
+		return part and part.Position or nil
+	else
+		local part = parent:FindFirstChildWhichIsA("BasePart", true)
+		return part and part.Position or nil
+	end
+end
+
+local promptCooldowns = setmetatable({}, { __mode = "k" })
+local isExecutingPrompt = false
+
+local function triggerPromptLight(prompt, cooldownSec)
+	if isExecutingPrompt or not prompt or not prompt.Parent or not prompt.Enabled then
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local pos = getPromptWorldPos(prompt)
+	if not hrp or not pos then
+		return
+	end
+
+	local maxActDist = (prompt.MaxActivationDistance or 12) + 10
+	if (hrp.Position - pos).Magnitude > maxActDist then
+		return
+	end
+
+	isExecutingPrompt = true
+	promptCooldowns[prompt] = os.clock()
+
+	task.spawn(function()
+		pcall(function()
+			prompt.RequiresLineOfSight = false
+			if typeof(fireproximityprompt) == "function" then
+				fireproximityprompt(prompt)
+			else
+				prompt:InputHoldBegin()
+				task.wait(math.max(0.03, math.min(prompt.HoldDuration or 0, 0.25)))
+				if prompt and prompt.Parent then
+					prompt:InputHoldEnd()
+				end
+			end
+		end)
+		if cooldownSec and cooldownSec > 0 then
+			task.wait(cooldownSec)
+		end
+		isExecutingPrompt = false
 	end)
 end
 
-local buyCooldowns = setmetatable({}, { __mode = "k" })
-local busyBuyPrompts = setmetatable({}, { __mode = "k" })
-local INSTANT_BUY_COOLDOWN = 0.08
-local lastBuyScan = 0
+-- =========================================================================
+-- LOOP UTAMA TERPADU (SATU LOOP RINGAN DENGAN INTERVAL TERKONTROL)
+-- =========================================================================
+local UNWRAP_DELAY = 0.09
+local STEAL_DELAY = 0.55
+local INSTANT_BUY_COOLDOWN = 0.10
+local LOOP_INTERVAL = 0.14
+local lastLoopTick = 0
 
 RunService.Heartbeat:Connect(function()
-	if not getgenv().AutoBuyOn then
-		return
-	end
-
 	local now = os.clock()
-	if (now - lastBuyScan) < SCAN_INTERVAL then
+	if (now - lastLoopTick) < LOOP_INTERVAL then
 		return
 	end
-	lastBuyScan = now
+	lastLoopTick = now
 
-	pcall(function()
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if not hrp then
-			return
+	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
+	local grabActive = (not giftActive) and (getgenv().GrabOn == true)
+	local buyActive = (getgenv().AutoBuyOn == true)
+
+	if not giftActive and not grabActive and not buyActive then
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+
+	if grabActive and isCarryingBrainrot(char) then
+		local zonePos = findMyCollectionZone()
+		if zonePos and not isDelivering then
+			walkViaStairsToZone(zonePos)
 		end
+		return
+	end
 
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if isValidBrainrotBuyPrompt(obj) and not busyBuyPrompts[obj] then
-				local lastBuy = buyCooldowns[obj] or 0
-				if (now - lastBuy) >= INSTANT_BUY_COOLDOWN then
-					local pos = getPromptWorldPos(obj)
-					local maxDist = (obj.MaxActivationDistance or 12) + 12
-					if pos and (hrp.Position - pos).Magnitude <= maxDist then
-						buyCooldowns[obj] = now
-						busyBuyPrompts[obj] = true
-						task.spawn(function()
-							fireBuyPromptInstant(obj)
-							busyBuyPrompts[obj] = nil
-						end)
+	local hrpPos = hrp.Position
+	local shortestGiftDist = math.huge
+	local bestGiftPrompt = nil
+
+	local shortestStealDist = math.huge
+	local bestStealPrompt = nil
+
+	for prompt in pairs(trackedPrompts) do
+		if prompt and prompt.Parent and prompt.Enabled then
+			local meta = classifyPrompt(prompt)
+			local pos = getPromptWorldPos(prompt)
+			if pos then
+				local dist = (hrpPos - pos).Magnitude
+				local maxRange = (prompt.MaxActivationDistance or 12) + 12
+
+				if giftActive and meta.isGift and dist <= maxRange then
+					if dist < shortestGiftDist then
+						shortestGiftDist = dist
+						bestGiftPrompt = prompt
+					end
+				elseif grabActive and meta.isSteal and dist <= ((prompt.MaxActivationDistance or 12) + 8) then
+					local textToCheck = meta.combined ~= "" and meta.combined or meta.objectName
+					if isTargetOkOnly(textToCheck) and dist < shortestStealDist then
+						shortestStealDist = dist
+						bestStealPrompt = prompt
+					end
+				elseif buyActive and meta.isBuyCandidate and dist <= maxRange then
+					local allowBuy = getgenv().AutoBuyAny
+						or isTargetOkOnly(meta.objectName)
+						or isTargetOkOnly(meta.combined)
+						or string.find(meta.combined, "brainrot", 1, true)
+
+					if allowBuy and not isExecutingPrompt then
+						local lastBuy = promptCooldowns[prompt] or 0
+						if (now - lastBuy) >= INSTANT_BUY_COOLDOWN then
+							triggerPromptLight(prompt, INSTANT_BUY_COOLDOWN)
+							break
+						end
 					end
 				end
 			end
+		else
+			trackedPrompts[prompt] = nil
 		end
-	end)
+	end
+
+	if not isExecutingPrompt then
+		if bestGiftPrompt then
+			local lastGift = promptCooldowns[bestGiftPrompt] or 0
+			if (now - lastGift) >= UNWRAP_DELAY then
+				triggerPromptLight(bestGiftPrompt, UNWRAP_DELAY)
+			end
+		elseif bestStealPrompt then
+			local lastSteal = promptCooldowns[bestStealPrompt] or 0
+			if (now - lastSteal) >= STEAL_DELAY then
+				triggerPromptLight(bestStealPrompt, STEAL_DELAY)
+			end
+		end
+	end
 end)
