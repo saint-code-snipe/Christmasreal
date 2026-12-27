@@ -1189,7 +1189,7 @@ local NON_BRAINROT_PROMPT_KEYWORDS = {
 local function classifyPrompt(prompt)
 	local now = os.clock()
 	local cached = promptMetaCache[prompt]
-	if cached and (now - cached.t) < 0.45 then
+	if cached and (now - cached.t) < 0.8 then
 		return cached
 	end
 
@@ -1299,7 +1299,7 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 		return
 	end
 
-	local extraRange = isGiftPrompt and 24 or 10
+	local extraRange = isGiftPrompt and 16 or 10
 	local maxActDist = (prompt.MaxActivationDistance or 12) + extraRange
 	if (hrp.Position - pos).Magnitude > maxActDist then
 		return
@@ -1310,15 +1310,19 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 
 	task.spawn(function()
 		pcall(function()
-			prompt.Enabled = true
 			prompt.RequiresLineOfSight = false
 			if typeof(fireproximityprompt) == "function" then
 				fireproximityprompt(prompt)
-			end
-			prompt:InputHoldBegin()
-			task.wait(isGiftPrompt and 0.04 or math.max(0.03, math.min(prompt.HoldDuration or 0, 0.25)))
-			if prompt and prompt.Parent then
-				prompt:InputHoldEnd()
+				task.wait(isGiftPrompt and 0.12 or 0.05)
+			else
+				local holdTime = isGiftPrompt
+					and math.clamp(prompt.HoldDuration or 0.16, 0.12, 0.35)
+					or math.clamp(prompt.HoldDuration or 0.05, 0.04, 0.25)
+				prompt:InputHoldBegin()
+				task.wait(holdTime)
+				if prompt and prompt.Parent and prompt.Enabled then
+					prompt:InputHoldEnd()
+				end
 			end
 		end)
 		if cooldownSec and cooldownSec > 0 then
@@ -1329,12 +1333,12 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 end
 
 -- =========================================================================
--- LOOP UTAMA TERPADU (SATU LOOP RINGAN DENGAN INTERVAL TERKONTROL)
+-- LOOP UTAMA TERPADU (KECEPATAN STABIL & ANTI BENTROK SAAT UNWRAP)
 -- =========================================================================
-local UNWRAP_DELAY = 0.05
-local STEAL_DELAY = 0.55
-local INSTANT_BUY_COOLDOWN = 0.10
-local LOOP_INTERVAL = 0.10
+local UNWRAP_DELAY = 0.35
+local STEAL_DELAY = 0.65
+local INSTANT_BUY_COOLDOWN = 0.18
+local LOOP_INTERVAL = 0.22
 local lastLoopTick = 0
 
 RunService.Heartbeat:Connect(function()
@@ -1374,12 +1378,12 @@ RunService.Heartbeat:Connect(function()
 	local bestStealPrompt = nil
 
 	for prompt in pairs(trackedPrompts) do
-		if prompt and prompt.Parent then
+		if prompt and prompt.Parent and prompt.Enabled then
 			local meta = classifyPrompt(prompt)
 			local pos = getPromptWorldPos(prompt)
 			if pos then
 				local dist = (hrpPos - pos).Magnitude
-				local giftMaxRange = (prompt.MaxActivationDistance or 12) + 24
+				local giftMaxRange = (prompt.MaxActivationDistance or 12) + 16
 				local buyMaxRange = (prompt.MaxActivationDistance or 12) + 12
 
 				if giftActive and meta.isGift and dist <= giftMaxRange then
@@ -1387,13 +1391,13 @@ RunService.Heartbeat:Connect(function()
 						shortestGiftDist = dist
 						bestGiftPrompt = prompt
 					end
-				elseif grabActive and meta.isSteal and prompt.Enabled and dist <= ((prompt.MaxActivationDistance or 12) + 8) then
+				elseif grabActive and meta.isSteal and dist <= ((prompt.MaxActivationDistance or 12) + 8) then
 					local textToCheck = meta.combined ~= "" and meta.combined or meta.objectName
 					if isTargetOkOnly(textToCheck) and dist < shortestStealDist then
 						shortestStealDist = dist
 						bestStealPrompt = prompt
 					end
-				elseif buyActive and meta.isBuyCandidate and prompt.Enabled and dist <= buyMaxRange then
+				elseif buyActive and meta.isBuyCandidate and dist <= buyMaxRange then
 					local allowBuy = getgenv().AutoBuyAny
 						or isTargetOkOnly(meta.objectName)
 						or isTargetOkOnly(meta.combined)
@@ -1408,7 +1412,7 @@ RunService.Heartbeat:Connect(function()
 					end
 				end
 			end
-		else
+		elseif not prompt or not prompt.Parent then
 			trackedPrompts[prompt] = nil
 		end
 	end
