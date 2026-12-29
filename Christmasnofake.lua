@@ -18,17 +18,42 @@ local BrainrotTargets = {
 }
 
 local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local PathfindingService = game:GetService("PathfindingService")
 local UserInputService = game:GetService("UserInputService")
 local ContentProvider = game:GetService("ContentProvider")
-local Players = game:GetService("Players")
+
 local LocalPlayer = Players.LocalPlayer
 
+local function getUiParent()
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then
+			return hui
+		end
+	end
+	local okCore, res = pcall(function()
+		return CoreGui
+	end)
+	if okCore and res then
+		local testOk = pcall(function()
+			local _ = res:GetChildren()
+		end)
+		if testOk then
+			return res
+		end
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local UiParent = getUiParent()
+
 -- Hapus UI lama jika sudah ada
-if CoreGui:FindFirstChild("ChocolaAutoGiftUI") then
-	CoreGui.ChocolaAutoGiftUI:Destroy()
+local oldUi = UiParent:FindFirstChild("ChocolaAutoGiftUI")
+if oldUi then
+	oldUi:Destroy()
 end
 
 local UI_WIDTH = 228
@@ -37,7 +62,8 @@ local UI_HEIGHT = 312
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ChocolaAutoGiftUI"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = CoreGui
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = UiParent
 
 -- Frame Utama (Latar Putih)
 local MainFrame = Instance.new("Frame")
@@ -54,7 +80,7 @@ local MainStroke = Instance.new("UIStroke", MainFrame)
 MainStroke.Color = Color3.fromRGB(220, 175, 55)
 MainStroke.Thickness = 1.8
 
--- Wadah Efek Salju Berjatuhan di UI Warna Putih (Dari Atas Sampai Bawah)
+-- Wadah Efek Salju Berjatuhan di UI Warna Putih
 local SnowLayer = Instance.new("Frame")
 SnowLayer.Name = "SnowLayer"
 SnowLayer.Parent = MainFrame
@@ -174,7 +200,7 @@ local function syncDrawerPosition()
 	end
 end
 
--- Dragging yang stabil berbasis UserInputService
+-- Dragging stabil berbasis UserInputService
 do
 	local dragging = false
 	local dragInput = nil
@@ -276,13 +302,13 @@ Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 4)
 local isMinimized = false
 MinBtn.MouseButton1Click:Connect(function()
 	isMinimized = not isMinimized
-	if isMinimized then
-		MainFrame:TweenSize(UDim2.new(0, UI_WIDTH, 0, 26), "Out", "Quad", 0.2, true)
-		MinBtn.Text = "+"
-	else
-		MainFrame:TweenSize(UDim2.new(0, UI_WIDTH, 0, UI_HEIGHT), "Out", "Quad", 0.2, true)
-		MinBtn.Text = "-"
-	end
+	local targetHeight = isMinimized and 26 or UI_HEIGHT
+	MinBtn.Text = isMinimized and "+" or "-"
+	TweenService:Create(
+		MainFrame,
+		TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Size = UDim2.new(0, UI_WIDTH, 0, targetHeight) }
+	):Play()
 end)
 
 OpenAutoBuyBtn.MouseButton1Click:Connect(function()
@@ -346,16 +372,11 @@ local function applyHumanoidRagdollGuard(humanoid, hrp)
 			end
 		end)
 	end
-	if hrp then
+	if hrp and getgenv().AntiRagdollOn then
 		pcall(function()
-			if getgenv().AntiRagdollOn then
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.AssemblyAngularVelocity = Vector3.zero
-				hrp.CFrame = getUprightCFrame(hrp.CFrame)
-				hrp.Anchored = true
-			else
-				hrp.Anchored = false
-			end
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = getUprightCFrame(hrp.CFrame)
 		end)
 	end
 end
@@ -406,7 +427,6 @@ local function bindCharacterAntiRagdoll(char)
 						hrp.AssemblyLinearVelocity = Vector3.zero
 						hrp.AssemblyAngularVelocity = Vector3.zero
 						hrp.CFrame = getUprightCFrame(hrp.CFrame)
-						hrp.Anchored = true
 					end
 				end)
 			end
@@ -439,35 +459,40 @@ ToggleAntiRagdollBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Menjaga karakter tetap tegak & tidak terdorong/terpental saat Anti Ragdoll aktif
+local lastRagdollTick = 0
 RunService.Heartbeat:Connect(function()
 	if not getgenv().AntiRagdollOn then
 		return
 	end
-	pcall(function()
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			if humanoid.PlatformStand then
-				humanoid.PlatformStand = false
-			end
-			local st = humanoid:GetState()
-			if st == Enum.HumanoidStateType.Ragdoll
-				or st == Enum.HumanoidStateType.Physics
-				or st == Enum.HumanoidStateType.FallingDown then
-				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
+	local now = os.clock()
+	if (now - lastRagdollTick) < 0.12 then
+		return
+	end
+	lastRagdollTick = now
+
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		if humanoid.PlatformStand then
+			humanoid.PlatformStand = false
 		end
-		if hrp then
+		local st = humanoid:GetState()
+		if st == Enum.HumanoidStateType.Ragdoll
+			or st == Enum.HumanoidStateType.Physics
+			or st == Enum.HumanoidStateType.FallingDown then
+			pcall(function()
+				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end)
+		end
+	end
+	if hrp then
+		pcall(function()
 			hrp.AssemblyLinearVelocity = Vector3.zero
 			hrp.AssemblyAngularVelocity = Vector3.zero
 			hrp.CFrame = getUprightCFrame(hrp.CFrame)
-			if not hrp.Anchored then
-				hrp.Anchored = true
-			end
-		end
-	end)
+		end)
+	end
 end)
 
 -- Barisan Titik Warna-Warni
@@ -699,7 +724,7 @@ CountLabel.TextSize = 8.5
 CountLabel.TextXAlignment = Enum.TextXAlignment.Left
 CountLabel.ZIndex = 6
 
--- 4. GRID KARTU TARGET BRAINROTS (LATAR HITAM PENUH, TANPA SALJU DI AREA TARGET)
+-- 4. GRID KARTU TARGET BRAINROTS
 local GridFrame = Instance.new("ScrollingFrame")
 GridFrame.Parent = ContentFrame
 GridFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
@@ -803,17 +828,11 @@ for idx, target in ipairs(BrainrotTargets) do
 		pcall(function()
 			loaded = (ItemImg.IsLoaded == true)
 		end)
-		if loaded then
-			FallbackBadge.Visible = false
-			ItemImg.Visible = true
-		else
-			FallbackBadge.Visible = true
-		end
+		FallbackBadge.Visible = not loaded
+		ItemImg.Visible = true
 	end
 
-	ItemImg:GetPropertyChangedSignal("IsLoaded"):Connect(function()
-		refreshImageVisual()
-	end)
+	ItemImg:GetPropertyChangedSignal("IsLoaded"):Connect(refreshImageVisual)
 
 	task.spawn(function()
 		pcall(function()
@@ -896,21 +915,25 @@ NingunoBtn.MouseButton1Click:Connect(function()
 end)
 
 -- =========================================================================
--- EFEK SALJU BIASA BERJATUHAN DI UI WARNA PUTIH (DARI ATAS SAMPAI BAWAH)
+-- EFEK SALJU TETAP ADA (DENGAN BATAS PARTIKEL AGAR TIDAK BEBAN GC)
 -- =========================================================================
+local MAX_SNOW_FLAKES = 18
+local activeSnowFlakes = 0
+
 task.spawn(function()
 	while ScreenGui.Parent do
-		if not isMinimized and SnowLayer.Parent then
+		if not isMinimized and SnowLayer.Parent and activeSnowFlakes < MAX_SNOW_FLAKES then
+			activeSnowFlakes += 1
 			pcall(function()
 				local flake = Instance.new("Frame")
 				local size = math.random(4, 7)
 				local startX = math.random(6, UI_WIDTH - 6)
 				local driftX = startX + math.random(-12, 12)
-				local duration = math.random(28, 46) / 10
+				local duration = math.random(30, 48) / 10
 
 				flake.AnchorPoint = Vector2.new(0.5, 0.5)
 				flake.BackgroundColor3 = Color3.fromRGB(205, 225, 245)
-				flake.BackgroundTransparency = math.random(10, 40) / 100
+				flake.BackgroundTransparency = math.random(12, 42) / 100
 				flake.BorderSizePixel = 0
 				flake.Position = UDim2.new(0, startX, 0, -size)
 				flake.Size = UDim2.new(0, size, 0, size)
@@ -934,22 +957,23 @@ task.spawn(function()
 				)
 				tween:Play()
 				tween.Completed:Connect(function()
-					if flake then
+					activeSnowFlakes = math.max(0, activeSnowFlakes - 1)
+					if flake and flake.Parent then
 						flake:Destroy()
 					end
 				end)
 			end)
 		end
-		task.wait(0.32)
+		task.wait(0.45)
 	end
 end)
 
 -- =========================================================================
--- CACHE ZONA PENGUMPULAN (COLLECTION ZONE) AGAR TIDAK SCAN WORKSPACE TIAP KALI
+-- CACHE ZONA PENGUMPULAN (THROTTLED & SCOPE TERBATAS)
 -- =========================================================================
 local cachedZonePos = nil
 local lastZoneLookup = 0
-local ZONE_CACHE_TTL = 5
+local ZONE_CACHE_TTL = 15
 
 local function findMyCollectionZone()
 	local now = os.clock()
@@ -962,65 +986,71 @@ local function findMyCollectionZone()
 	local myDisplayName = string.lower(LocalPlayer.DisplayName or "")
 	local myPlot = nil
 
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("TextLabel") then
-			local txt = string.lower(obj.Text or "")
-			if string.find(txt, "pangkalan kamu", 1, true)
-				or string.find(txt, "your base", 1, true)
-				or (myName ~= "" and string.find(txt, myName, 1, true))
-				or (myDisplayName ~= "" and string.find(txt, myDisplayName, 1, true)) then
-				local curr = obj.Parent
-				for _ = 1, 6 do
-					if curr and curr ~= workspace then
-						local lowerCurr = string.lower(curr.Name)
-						if string.find(lowerCurr, "plot", 1, true)
-							or string.find(lowerCurr, "base", 1, true)
-							or curr.Parent == workspace then
-							myPlot = curr
-							break
+	-- Cek folder plot/base umum dulu agar tidak langsung scan seluruh workspace
+	local commonRoots = {}
+	for _, folderName in ipairs({ "Plots", "Bases", "Map", "Event", "Zones" }) do
+		local f = workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(commonRoots, f)
+		end
+	end
+	if #commonRoots == 0 then
+		table.insert(commonRoots, workspace)
+	end
+
+	for _, root in ipairs(commonRoots) do
+		local scanned = 0
+		for _, obj in ipairs(root:GetDescendants()) do
+			scanned += 1
+			if scanned > 1800 then
+				break
+			end
+			if obj:IsA("TextLabel") then
+				local txt = string.lower(obj.Text or "")
+				if string.find(txt, "pangkalan kamu", 1, true)
+					or string.find(txt, "your base", 1, true)
+					or (myName ~= "" and string.find(txt, myName, 1, true))
+					or (myDisplayName ~= "" and string.find(txt, myDisplayName, 1, true)) then
+					local curr = obj.Parent
+					for _ = 1, 6 do
+						if curr and curr ~= workspace then
+							local lowerCurr = string.lower(curr.Name)
+							if string.find(lowerCurr, "plot", 1, true)
+								or string.find(lowerCurr, "base", 1, true)
+								or curr.Parent == root then
+								myPlot = curr
+								break
+							end
+							curr = curr.Parent
 						end
-						curr = curr.Parent
 					end
-				end
-				if myPlot then
-					break
+					if myPlot then
+						break
+					end
 				end
 			end
 		end
+		if myPlot then
+			break
+		end
 	end
 
-	local searchScope = myPlot or workspace
+	local searchScope = myPlot or commonRoots[1]
 	local bestZone = nil
 	local shortestBaseDist = math.huge
 	local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 
+	local scannedParts = 0
 	for _, part in ipairs(searchScope:GetDescendants()) do
+		scannedParts += 1
+		if scannedParts > 1500 then
+			break
+		end
 		if part:IsA("BasePart") then
 			local pName = string.lower(part.Name)
-			local isZoneCandidate = string.find(pName, "collect", 1, true)
+			if string.find(pName, "collect", 1, true)
 				or string.find(pName, "delivery", 1, true)
-				or string.find(pName, "zone", 1, true)
-
-			if not isZoneCandidate then
-				for _, child in ipairs(part:GetChildren()) do
-					if child:IsA("TextLabel") or child:IsA("BillboardGui") then
-						for _, lbl in ipairs(child:GetChildren()) do
-							if lbl:IsA("TextLabel") then
-								local t = string.lower(lbl.Text or "")
-								if string.find(t, "pengumpulan", 1, true) or string.find(t, "collect", 1, true) then
-									isZoneCandidate = true
-									break
-								end
-							end
-						end
-						if isZoneCandidate then
-							break
-						end
-					end
-				end
-			end
-
-			if isZoneCandidate then
+				or string.find(pName, "zone", 1, true) then
 				if myPlot then
 					cachedZonePos = part.Position
 					return cachedZonePos
@@ -1039,7 +1069,6 @@ local function findMyCollectionZone()
 	return cachedZonePos
 end
 
--- Fungsi Pathfinding untuk Naik Tangga Kayu Menuju Zona Pengumpulan
 local isDelivering = false
 local function walkViaStairsToZone(targetZonePos)
 	if isDelivering then
@@ -1060,7 +1089,7 @@ local function walkViaStairsToZone(targetZonePos)
 				AgentRadius = 2,
 				AgentHeight = 5,
 				AgentCanJump = true,
-				WaypointSpacing = 4
+				WaypointSpacing = 5
 			})
 			path:ComputeAsync(hrp.Position, targetZonePos)
 
@@ -1076,7 +1105,7 @@ local function walkViaStairsToZone(targetZonePos)
 					humanoid:MoveTo(wp.Position)
 					local timeout = 0
 					while (hrp.Position - wp.Position).Magnitude > 3.5 and timeout < 150 do
-						task.wait(0.1)
+						task.wait(0.12)
 						timeout += 1
 					end
 				end
@@ -1089,7 +1118,6 @@ local function walkViaStairsToZone(targetZonePos)
 	end)
 end
 
--- Cek apakah karakter sedang membawa Brainrot hasil Grab
 local function isCarryingBrainrot(char)
 	if not char then
 		return false
@@ -1110,16 +1138,17 @@ local function isCarryingBrainrot(char)
 end
 
 -- =========================================================================
--- INDEX PROXIMITY PROMPT AGAR TIDAK MEN-SCAN SELURUH WORKSPACE BERULANG
+-- INDEX PROXIMITY PROMPT (RINGAN + CACHE)
 -- =========================================================================
 local trackedPrompts = {}
 local promptMetaCache = setmetatable({}, { __mode = "k" })
 
 local function buildPromptTextFast(prompt)
-	local parts = {}
-	table.insert(parts, string.lower(prompt.ActionText or ""))
-	table.insert(parts, string.lower(prompt.ObjectText or ""))
-	table.insert(parts, string.lower(prompt.Name or ""))
+	local parts = {
+		string.lower(prompt.ActionText or ""),
+		string.lower(prompt.ObjectText or ""),
+		string.lower(prompt.Name or "")
+	}
 
 	local parent = prompt.Parent
 	if parent then
@@ -1156,40 +1185,16 @@ local function isTargetOkOnly(objText)
 end
 
 local NON_BRAINROT_PROMPT_KEYWORDS = {
-	"toko",
-	"shop",
-	"robux",
-	"koin",
-	"coin",
-	"plaza",
-	"perdagangan",
-	"trade",
-	"teleport",
-	"kalender",
-	"advent",
-	"buka",
-	"open",
-	"sell",
-	"jual",
-	"ambil",
-	"take",
-	"collect",
-	"kumpulkan",
-	"unwrap",
-	"steal",
-	"present",
-	"gift",
-	"bat",
-	"slap",
-	"wheel",
-	"spin",
-	"keberuntungan"
+	"toko", "shop", "robux", "koin", "coin", "plaza", "perdagangan", "trade",
+	"teleport", "kalender", "advent", "buka", "open", "sell", "jual", "ambil",
+	"take", "collect", "kumpulkan", "unwrap", "steal", "present", "gift",
+	"bat", "slap", "wheel", "spin", "keberuntungan"
 }
 
 local function classifyPrompt(prompt)
 	local now = os.clock()
 	local cached = promptMetaCache[prompt]
-	if cached and (now - cached.t) < 0.8 then
+	if cached and (now - cached.t) < 0.45 then
 		return cached
 	end
 
@@ -1236,6 +1241,16 @@ local function classifyPrompt(prompt)
 	return entry
 end
 
+local function isValidPrompt(prompt)
+	if not prompt or typeof(prompt) ~= "Instance" or not prompt:IsA("ProximityPrompt") then
+		return false
+	end
+	if not prompt.Parent or not prompt.Enabled then
+		return false
+	end
+	return true
+end
+
 local function registerPrompt(obj)
 	if obj:IsA("ProximityPrompt") and not trackedPrompts[obj] then
 		trackedPrompts[obj] = true
@@ -1264,10 +1279,10 @@ workspace.DescendantRemoving:Connect(function(obj)
 end)
 
 local function getPromptWorldPos(prompt)
-	if not prompt or not prompt.Parent then
+	local parent = prompt.Parent
+	if not parent then
 		return nil
 	end
-	local parent = prompt.Parent
 	if parent:IsA("BasePart") then
 		return parent.Position
 	elseif parent:IsA("Attachment") then
@@ -1285,10 +1300,11 @@ local function getPromptWorldPos(prompt)
 end
 
 local promptCooldowns = setmetatable({}, { __mode = "k" })
+local busyPrompts = setmetatable({}, { __mode = "k" })
 local isExecutingPrompt = false
 
 local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
-	if isExecutingPrompt or not prompt or not prompt.Parent then
+	if isExecutingPrompt or busyPrompts[prompt] or not isValidPrompt(prompt) then
 		return
 	end
 
@@ -1306,51 +1322,74 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 	end
 
 	isExecutingPrompt = true
+	busyPrompts[prompt] = true
 	promptCooldowns[prompt] = os.clock()
 
 	task.spawn(function()
+		local usedHold = false
 		pcall(function()
-			prompt.RequiresLineOfSight = false
+			pcall(function()
+				prompt.RequiresLineOfSight = false
+			end)
+
 			if typeof(fireproximityprompt) == "function" then
 				fireproximityprompt(prompt)
-				task.wait(isGiftPrompt and 0.12 or 0.05)
+				task.wait(isGiftPrompt and 0.14 or 0.06)
 			else
+				usedHold = true
 				local holdTime = isGiftPrompt
 					and math.clamp(prompt.HoldDuration or 0.16, 0.12, 0.35)
 					or math.clamp(prompt.HoldDuration or 0.05, 0.04, 0.25)
 				prompt:InputHoldBegin()
-				task.wait(holdTime)
-				if prompt and prompt.Parent and prompt.Enabled then
-					prompt:InputHoldEnd()
+				local elapsed = 0
+				while elapsed < holdTime do
+					if not isValidPrompt(prompt) then
+						break
+					end
+					local step = math.min(0.05, holdTime - elapsed)
+					task.wait(step)
+					elapsed += step
+				end
+				if prompt and prompt.Parent then
+					pcall(function()
+						prompt:InputHoldEnd()
+					end)
 				end
 			end
 		end)
-		if cooldownSec and cooldownSec > 0 then
-			task.wait(cooldownSec)
+
+		if usedHold and prompt and prompt.Parent then
+			pcall(function()
+				prompt:InputHoldEnd()
+			end)
 		end
+
+		local waitSec = math.max(0.05, cooldownSec or 0.2)
+		task.wait(waitSec)
+		busyPrompts[prompt] = nil
 		isExecutingPrompt = false
 	end)
 end
 
 -- =========================================================================
--- LOOP UTAMA TERPADU (KECEPATAN STABIL & ANTI BENTROK SAAT UNWRAP)
+-- LOOP UTAMA TERPADU (ADAPTIVE THROTTLE)
 -- =========================================================================
 local UNWRAP_DELAY = 0.35
 local STEAL_DELAY = 0.65
 local INSTANT_BUY_COOLDOWN = 0.18
-local LOOP_INTERVAL = 0.22
 local lastLoopTick = 0
 
 RunService.Heartbeat:Connect(function()
-	local now = os.clock()
-	if (now - lastLoopTick) < LOOP_INTERVAL then
-		return
-	end
-	lastLoopTick = now
-
 	local giftActive = (getgenv().UnwrapOn == true) or (getgenv().AutoGiftOpen == true)
 	local grabActive = (not giftActive) and (getgenv().GrabOn == true)
 	local buyActive = (getgenv().AutoBuyOn == true)
+
+	local interval = (giftActive or grabActive or buyActive) and 0.24 or 0.45
+	local now = os.clock()
+	if (now - lastLoopTick) < interval then
+		return
+	end
+	lastLoopTick = now
 
 	if not giftActive and not grabActive and not buyActive then
 		return
@@ -1378,36 +1417,46 @@ RunService.Heartbeat:Connect(function()
 	local bestStealPrompt = nil
 
 	for prompt in pairs(trackedPrompts) do
-		if prompt and prompt.Parent and prompt.Enabled then
-			local meta = classifyPrompt(prompt)
+		if isValidPrompt(prompt) then
 			local pos = getPromptWorldPos(prompt)
 			if pos then
 				local dist = (hrpPos - pos).Magnitude
-				local giftMaxRange = (prompt.MaxActivationDistance or 12) + 16
-				local buyMaxRange = (prompt.MaxActivationDistance or 12) + 12
+				local baseDist = prompt.MaxActivationDistance or 12
+				local giftMaxRange = baseDist + 16
+				local buyMaxRange = baseDist + 12
+				local stealMaxRange = baseDist + 8
 
-				if giftActive and meta.isGift and dist <= giftMaxRange then
-					if dist < shortestGiftDist then
-						shortestGiftDist = dist
-						bestGiftPrompt = prompt
-					end
-				elseif grabActive and meta.isSteal and dist <= ((prompt.MaxActivationDistance or 12) + 8) then
-					local textToCheck = meta.combined ~= "" and meta.combined or meta.objectName
-					if isTargetOkOnly(textToCheck) and dist < shortestStealDist then
-						shortestStealDist = dist
-						bestStealPrompt = prompt
-					end
-				elseif buyActive and meta.isBuyCandidate and dist <= buyMaxRange then
-					local allowBuy = getgenv().AutoBuyAny
-						or isTargetOkOnly(meta.objectName)
-						or isTargetOkOnly(meta.combined)
-						or string.find(meta.combined, "brainrot", 1, true)
+				local maxNeeded = math.max(
+					giftActive and giftMaxRange or 0,
+					grabActive and stealMaxRange or 0,
+					buyActive and buyMaxRange or 0
+				)
 
-					if allowBuy and not isExecutingPrompt then
-						local lastBuy = promptCooldowns[prompt] or 0
-						if (now - lastBuy) >= INSTANT_BUY_COOLDOWN then
-							triggerPromptLight(prompt, INSTANT_BUY_COOLDOWN, false)
-							break
+				if dist <= maxNeeded then
+					local meta = classifyPrompt(prompt)
+					if giftActive and meta.isGift and dist <= giftMaxRange then
+						if dist < shortestGiftDist then
+							shortestGiftDist = dist
+							bestGiftPrompt = prompt
+						end
+					elseif grabActive and meta.isSteal and dist <= stealMaxRange then
+						local textToCheck = meta.combined ~= "" and meta.combined or meta.objectName
+						if isTargetOkOnly(textToCheck) and dist < shortestStealDist then
+							shortestStealDist = dist
+							bestStealPrompt = prompt
+						end
+					elseif buyActive and meta.isBuyCandidate and dist <= buyMaxRange then
+						local allowBuy = getgenv().AutoBuyAny
+							or isTargetOkOnly(meta.objectName)
+							or isTargetOkOnly(meta.combined)
+							or string.find(meta.combined, "brainrot", 1, true)
+
+						if allowBuy and not isExecutingPrompt and not busyPrompts[prompt] then
+							local lastBuy = promptCooldowns[prompt] or 0
+							if (now - lastBuy) >= INSTANT_BUY_COOLDOWN then
+								triggerPromptLight(prompt, INSTANT_BUY_COOLDOWN, false)
+								break
+							end
 						end
 					end
 				end
@@ -1418,12 +1467,12 @@ RunService.Heartbeat:Connect(function()
 	end
 
 	if not isExecutingPrompt then
-		if bestGiftPrompt then
+		if bestGiftPrompt and not busyPrompts[bestGiftPrompt] then
 			local lastGift = promptCooldowns[bestGiftPrompt] or 0
 			if (now - lastGift) >= UNWRAP_DELAY then
 				triggerPromptLight(bestGiftPrompt, UNWRAP_DELAY, true)
 			end
-		elseif bestStealPrompt then
+		elseif bestStealPrompt and not busyPrompts[bestStealPrompt] then
 			local lastSteal = promptCooldowns[bestStealPrompt] or 0
 			if (now - lastSteal) >= STEAL_DELAY then
 				triggerPromptLight(bestStealPrompt, STEAL_DELAY, false)
