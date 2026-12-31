@@ -986,7 +986,6 @@ local function findMyCollectionZone()
 	local myDisplayName = string.lower(LocalPlayer.DisplayName or "")
 	local myPlot = nil
 
-	-- Cek folder plot/base umum dulu agar tidak langsung scan seluruh workspace
 	local commonRoots = {}
 	for _, folderName in ipairs({ "Plots", "Bases", "Map", "Event", "Zones" }) do
 		local f = workspace:FindFirstChild(folderName)
@@ -1194,7 +1193,7 @@ local NON_BRAINROT_PROMPT_KEYWORDS = {
 local function classifyPrompt(prompt)
 	local now = os.clock()
 	local cached = promptMetaCache[prompt]
-	if cached and (now - cached.t) < 0.45 then
+	if cached and (now - cached.t) < 0.35 then
 		return cached
 	end
 
@@ -1299,6 +1298,14 @@ local function getPromptWorldPos(prompt)
 	end
 end
 
+-- =========================================================================
+-- SETTING KHUSUS HP (MOBILE) & TRIGGER PROMPT
+-- =========================================================================
+local MOBILE_PREFER_HOLD = true
+local UNWRAP_DELAY = 0.42
+local STEAL_DELAY = 0.65
+local INSTANT_BUY_COOLDOWN = 0.22
+
 local promptCooldowns = setmetatable({}, { __mode = "k" })
 local busyPrompts = setmetatable({}, { __mode = "k" })
 local isExecutingPrompt = false
@@ -1315,7 +1322,7 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 		return
 	end
 
-	local extraRange = isGiftPrompt and 16 or 10
+	local extraRange = isGiftPrompt and 18 or 10
 	local maxActDist = (prompt.MaxActivationDistance or 12) + extraRange
 	if (hrp.Position - pos).Magnitude > maxActDist then
 		return
@@ -1326,20 +1333,31 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 	promptCooldowns[prompt] = os.clock()
 
 	task.spawn(function()
+		local didFire = false
 		local usedHold = false
+
 		pcall(function()
 			pcall(function()
 				prompt.RequiresLineOfSight = false
 			end)
 
 			if typeof(fireproximityprompt) == "function" then
-				fireproximityprompt(prompt)
-				task.wait(isGiftPrompt and 0.14 or 0.06)
-			else
+				local ok = pcall(function()
+					fireproximityprompt(prompt)
+				end)
+				if ok then
+					didFire = true
+					task.wait(isGiftPrompt and 0.16 or 0.08)
+				end
+			end
+
+			if (not didFire or MOBILE_PREFER_HOLD) and isValidPrompt(prompt) then
 				usedHold = true
+				local baseHold = tonumber(prompt.HoldDuration) or 0.15
 				local holdTime = isGiftPrompt
-					and math.clamp(prompt.HoldDuration or 0.16, 0.12, 0.35)
-					or math.clamp(prompt.HoldDuration or 0.05, 0.04, 0.25)
+					and math.clamp(baseHold + 0.08, 0.18, 0.55)
+					or math.clamp(baseHold + 0.05, 0.08, 0.35)
+
 				prompt:InputHoldBegin()
 				local elapsed = 0
 				while elapsed < holdTime do
@@ -1364,7 +1382,7 @@ local function triggerPromptLight(prompt, cooldownSec, isGiftPrompt)
 			end)
 		end
 
-		local waitSec = math.max(0.05, cooldownSec or 0.2)
+		local waitSec = math.max(0.08, cooldownSec or 0.25)
 		task.wait(waitSec)
 		busyPrompts[prompt] = nil
 		isExecutingPrompt = false
@@ -1374,9 +1392,6 @@ end
 -- =========================================================================
 -- LOOP UTAMA TERPADU (ADAPTIVE THROTTLE)
 -- =========================================================================
-local UNWRAP_DELAY = 0.35
-local STEAL_DELAY = 0.65
-local INSTANT_BUY_COOLDOWN = 0.18
 local lastLoopTick = 0
 
 RunService.Heartbeat:Connect(function()
@@ -1422,7 +1437,7 @@ RunService.Heartbeat:Connect(function()
 			if pos then
 				local dist = (hrpPos - pos).Magnitude
 				local baseDist = prompt.MaxActivationDistance or 12
-				local giftMaxRange = baseDist + 16
+				local giftMaxRange = baseDist + 18
 				local buyMaxRange = baseDist + 12
 				local stealMaxRange = baseDist + 8
 
